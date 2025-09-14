@@ -1,0 +1,1091 @@
+project:
+  name: 내부 운영팀용 정형 양식 인식/학습 웹 앱
+  description: Next.js 14(App Router) + Supabase(Self-host) + BullMQ/Redis + Tesseract/Poppler 기반의 온프레미스 웹 애플리케이션. 템플릿
+    에디터로 정규화 좌표(0~1) 기반 필드 정의, 문서 업로드/페이지 변환, OCR 추출(워커), 검증/보정 UI, 데이터 큐레이션, 대시보드/리포트, 감사 로깅 및 RBAC를 제공. 모든 Supabase
+    통신은 Next.js 서버 전용 Route Handlers에서만 수행하며, 파일은 서버 프록시를 통해 Storage로 스트리밍 업로드한다.
+tasks:
+  - id: task-setup-project
+    title: 프로젝트 스캐폴딩 및 기본 의존성 설치
+    priority: P0
+    description: Next.js 14(App Router) 기반 프로젝트 초기화, TypeScript/ESLint/Prettier 설정, 필수 라이브러리 설치 및 폴더 구조 생성. Node.js 18 LTS
+      고정. 리포지토리 표준 규약(커밋 메시지, 브랜치 전략) 정의.
+    files:
+      - path: package.json
+        description: 프로젝트 메타 및 스크립트 정의(Node 18 엔진 명시, 빌드/개발/테스트 스크립트)
+        type: create
+      - path: tsconfig.json
+        description: TypeScript 설정(App Router 지원, paths/strict 옵션)
+        type: create
+      - path: .eslintrc.cjs
+        description: ESLint 규칙(Next.js/TypeScript 플러그인)
+        type: create
+      - path: .prettierrc
+        description: 코드 포맷 설정
+        type: create
+      - path: app/(public)/page.tsx
+        description: 퍼블릭 랜딩/로그인 라우트 자리표시자
+        type: create
+      - path: components/README.md
+        description: 공용 컴포넌트 디렉터리 가이드
+        type: create
+      - path: lib/README.md
+        description: 서버 사이드 유틸 디렉터리 가이드
+        type: create
+      - path: workers/README.md
+        description: 워커 구조 및 실행 가이드
+        type: create
+      - path: config/README.md
+        description: 환경/배포 구성 문서
+        type: create
+    subtasks:
+      - id: task-setup-project-deps
+        title: 의존성 설치 목록 확정 및 설치
+        description: react, next, typescript, @types/node, zod, react-hook-form, pdfjs-dist, react-pdf, react-konva, bullmq,
+          ioredis, sharp, pino, vitest, @testing-library/react, playwright, react-chartjs-2, chart.js 등 설치 목록 정의 및 설치
+        category: setup
+        implementation_notes:
+          - Node 18 LTS 사용
+          - 선택 의존(OpenCV)은 추후 P2에 분리
+      - id: task-setup-project-structure
+        title: 폴더 구조 생성
+        description: TRD에 정의된 /app, /components, /lib, /workers, /scripts, /tests, /config, /docs, /types 생성
+        category: setup
+        implementation_notes:
+          - 빈 파일 및 README로 디렉터리 보존
+    completion_criteria:
+      - repo 클론 후 npm run dev가 성공적으로 실행
+      - 폴더 구조와 기본 페이지 라우트가 빌드 무오류
+      - ESLint/Prettier 실행 시 경고 이하 유지
+    risks:
+      - risk: 필수 네이티브 의존성 설치 누락(sharp 등)
+        mitigation: Dockerfile에서 빌드 전 시스템 패키지 설치, 선택 라이브러리의 OS 패키지 요구사항 문서화
+    order: 1
+  - id: task-config-docker
+    title: Docker Compose 및 환경변수 샘플 구성
+    priority: P0
+    description: web/worker/redis/supabase(연결만) 서비스를 포함한 docker-compose 정의. .env.sample 작성, 헬스체크 정책과 네트워크/볼륨 구성.
+    files:
+      - path: config/docker-compose.yml
+        description: web(Next.js), worker(Node+Tesseract+Poppler), redis, supabase 연결 샘플
+        type: create
+      - path: config/.env.sample
+        description: 필수 환경변수 샘플(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, REDIS_URL, SESSION_SECRET 등)
+        type: create
+      - path: Dockerfile
+        description: web 컨테이너용 Dockerfile(Node 18-alpine 기반)
+        type: create
+      - path: workers/Dockerfile
+        description: worker 컨테이너용 Dockerfile(Node 18 + tesseract + poppler + sharp 빌드 의존성)
+        type: create
+    subtasks:
+      - id: task-config-docker-health
+        title: 헬스체크 정의
+        description: web/worker의 헬스 엔드포인트와 Redis 접근 확인 커맨드 지정
+        category: deploy
+        implementation_notes:
+          - "web: GET /api/health 응답 확인"
+          - "worker: 큐 하트비트/주기적 ping 로그"
+      - id: task-config-docker-network
+        title: 네트워크/볼륨
+        description: 공용 네트워크 생성, worker의 임시 캐시 볼륨 정의(비영속)
+        category: deploy
+        implementation_notes:
+          - Supabase는 외부 서비스로 연결만 가정
+    dependencies:
+      - task-setup-project
+    completion_criteria:
+      - docker compose up 시 모든 컨테이너 기동 및 헬스체크 green
+      - 환경변수 미설정 시 명확한 에러 로그 출력
+    risks:
+      - risk: 워커 이미지 빌드 실패(네이티브 패키지 의존)
+        mitigation: 베이스 이미지에 tesseract-ocr, poppler-utils, 필요한 build-base 선설치
+    order: 2
+  - id: task-db-migrations
+    title: PostgreSQL 스키마/인덱스 마이그레이션
+    priority: P0
+    description: TRD 명세의 모든 테이블/인덱스 생성 SQL 작성 및 적용. 스키마 버저닝(SemVer) 디렉터리 구조 도입.
+    files:
+      - path: scripts/migrations/001_init.sql
+        description: users, roles, audit_logs 생성
+        type: create
+      - path: scripts/migrations/002_templates.sql
+        description: templates, template_versions, template_fields 및 인덱스
+        type: create
+      - path: scripts/migrations/003_documents.sql
+        description: documents, document_pages, extraction_jobs, extraction_fields 및 인덱스
+        type: create
+      - path: scripts/migrations/004_curation.sql
+        description: corrections, quality_tags, document_quality_tags, datasets, dataset_documents, rounds, exports
+        type: create
+      - path: scripts/migrations/005_indexes.sql
+        description: 명시 인덱스 전략 추가(extraction_jobs, extraction_fields, templates, documents, datasets)
+        type: create
+      - path: scripts/migrate.ts
+        description: 마이그레이션 실행 스크립트(Node에서 Supabase 연결 후 SQL 적용)
+        type: create
+    subtasks:
+      - id: task-db-migrations-schema
+        title: 스키마 정의 및 제약조건
+        description: PK/FK, not null, unique, default, created_at 타임스탬프, enum/체크 제약 정의
+        category: data
+        implementation_notes:
+          - time zone 일관성 유지(UTC)
+      - id: task-db-migrations-index
+        title: 인덱스/쿼리 계획
+        description: 지표/목록/조인 경로 최적화 인덱스 구현
+        category: data
+        implementation_notes:
+          - 작업부하 기준 인덱스 우선순위 적용
+    dependencies:
+      - task-config-docker
+    completion_criteria:
+      - 로컬/온프레 DB에 모든 테이블/인덱스 생성 완료
+      - FK/제약조건 위반 없이 샘플 인서트 성공
+      - 마이그레이션 스크립트 재실행 시 멱등성 유지
+    risks:
+      - risk: 인덱스 과다로 인서트 성능 저하
+        mitigation: 핵심 경로 우선 인덱스부터 배포, 운영 모니터링 후 보강
+    order: 3
+  - id: task-supabase-client-rbac
+    title: 서버 전용 Supabase 클라이언트 및 RBAC 미들웨어
+    priority: P0
+    description: Supabase Self-host에 서버 전용(Service Role Key)로 접속하는 팩토리와 Next.js 미들웨어에서 세션/역할 확인. 프론트엔드에서 Supabase 직접 접근 금지 강제.
+    files:
+      - path: lib/supabase-server-client.ts
+        description: 서버 전용 Supabase 클라이언트 생성 팩토리
+        type: create
+      - path: lib/auth/session.ts
+        description: 세션 조회/검증 유틸
+        type: create
+      - path: lib/auth/rbac.ts
+        description: 역할/권한 검사 헬퍼
+        type: create
+      - path: middleware.ts
+        description: Next.js 미들웨어에서 세션/RBAC 검사
+        type: create
+    subtasks:
+      - id: task-supabase-session-guard
+        title: 세션 가드
+        description: 로그인 필요 라우트 보호, 역할별 접근 허용/차단
+        category: core
+        implementation_notes:
+          - 허용/거부 시 감사 로깅 훅 고려
+      - id: task-supabase-client-constraints
+        title: 클라이언트 사용 제약
+        description: 브라우저 번들 내 Supabase 클라이언트 사용 금지 린트/검사
+        category: core
+        implementation_notes:
+          - 빌드 타임 검사(금지 경로 패턴)
+    dependencies:
+      - task-db-migrations
+    completion_criteria:
+      - 보호된 라우트 접근 시 세션 없으면 401/403 반환
+      - 브라우저 번들에 supabase-js 미포함 확인
+    risks:
+      - risk: 서비스 롤 키 노출 위험
+        mitigation: 환경변수 서버 전용, 런타임에서만 로드. 브라우저 번들 트리셰이킹 확인
+    order: 4
+  - id: task-rls-policies
+    title: RLS 및 보수적 정책 설정
+    priority: P0
+    description: Row-Level Security 활성화 및 서버 경유 전제하의 보수적 정책 수립. 역할별 최소 권한 원칙 적용.
+    files:
+      - path: scripts/migrations/006_rls.sql
+        description: 테이블별 RLS ON 및 정책 정의
+        type: create
+    subtasks:
+      - id: task-rls-templates
+        title: 템플릿/버전/필드 정책
+        description: 조직 단위 접근 가정 시 역할 기반 읽기/쓰기 분리
+        category: data
+        implementation_notes:
+          - 서버에서 권한 검증 후 실행
+      - id: task-rls-documents
+        title: 문서/추출/보정 정책
+        description: 업로더/역할 기반 접근 허용, 감사 로그 전제
+        category: data
+        implementation_notes:
+          - view 권한 폭 최소화
+    dependencies:
+      - task-supabase-client-rbac
+    completion_criteria:
+      - RLS ON 상태에서 모든 API 경로 정상 동작
+      - 권한 없는 사용자 접근 시 403 반응 및 감사 로그 기록
+    risks:
+      - risk: 정책 과도 제한으로 기능 장애
+        mitigation: 스테이징에서 권한 매트릭스 테스트 자동화(E2E)
+    order: 5
+  - id: task-storage-buckets
+    title: Storage 버킷 생성 및 접근 규칙
+    priority: P0
+    description: templates/documents/pages/crops/exports 버킷 생성 및 키 규칙 적용. 서버 서명 URL 발급 유틸 구현.
+    files:
+      - path: scripts/storage/setup_buckets.md
+        description: 버킷 생성 CLI/콘솔 절차 문서
+        type: create
+      - path: lib/storage/index.ts
+        description: 서명 URL 발급, 스트리밍 업/다운로드 헬퍼
+        type: create
+    subtasks:
+      - id: task-storage-rules
+        title: 스토리지 정책
+        description: 공개 접근 금지, 만료시간이 짧은 서명 URL만 허용
+        category: data
+        implementation_notes:
+          - 파일명/경로 시그니처 검사
+    dependencies:
+      - task-rls-policies
+    completion_criteria:
+      - 모든 버킷 생성 및 권한 검증
+      - 서명 URL 만료 후 접근 차단 확인
+    risks:
+      - risk: 대용량 파일 스트리밍 중단
+        mitigation: 백프레셔/타임아웃 설정 및 재시도 로직 문서화
+    order: 6
+  - id: task-api-scaffold
+    title: API 스캐폴딩 및 응답 규격 통일
+    priority: P0
+    description: Route Handlers 디렉터리 구조 생성, 공통 응답 스키마({ok,data,error}) 및 페이지네이션 유틸 정의. 에러 코드 체계 수립.
+    files:
+      - path: app/api/_lib/response.ts
+        description: 응답 래퍼/에러 맵
+        type: create
+      - path: app/api/_lib/pagination.ts
+        description: 페이지네이션 유틸
+        type: create
+      - path: app/api/health/route.ts
+        description: 헬스체크 엔드포인트(DB/Redis/Storage)
+        type: create
+    subtasks:
+      - id: task-api-errors
+        title: 에러 코드/메시지 표준화
+        description: code + 한글 메시지 + 해결 가이드
+        category: api
+        implementation_notes:
+          - 업로드/형식/시간초과/권한
+    dependencies:
+      - task-storage-buckets
+    completion_criteria:
+      - 모든 API가 표준 응답 포맷으로 반환
+      - /api/health이 DB/Redis/Storage 상태 보고
+    risks:
+      - risk: 에러 체계 분산
+        mitigation: 단일 소스(에러 맵)에서 참조하도록 강제
+    order: 7
+  - id: task-queue-redis-bullmq
+    title: BullMQ Queue 설정(Extraction/Render)
+    priority: P0
+    description: Redis 연결, 큐 이름/작업 페이로드 스키마, 재시도/백오프/지연 정책, 백프레셔 임계치 설정. 상태 조회 유틸 제공.
+    files:
+      - path: lib/queue/index.ts
+        description: BullMQ 연결/큐 팩토리(extraction, render)
+        type: create
+      - path: workers/shared/types.ts
+        description: 작업 페이로드/상태 공용 타입
+        type: create
+    subtasks:
+      - id: task-queue-policies
+        title: 재시도/백오프/동시성
+        description: 최대 재시도 2회, 지수 백오프, 워커 동시성(코어 수 N-1) 설정
+        category: core
+        implementation_notes:
+          - 큐 길이 임계치 초과 시 제출 제한
+    dependencies:
+      - task-api-scaffold
+    completion_criteria:
+      - 큐 생성/작업 등록/상태 조회 API 동작
+      - 임계치 초과 시 429 유사 응답 반환
+    risks:
+      - risk: Redis 장애 시 전면 중단
+        mitigation: 헬스체크 경고/제출 차단, 운영 알림 설정
+    order: 8
+  - id: task-worker-container
+    title: OCR 워커 컨테이너 구성
+    priority: P0
+    description: 워커 런타임(Node 18) + Tesseract(kor+eng), Poppler(pdftoppm), Sharp 네이티브 의존성 설치. 로케일/폰트 설정(ko_KR.UTF-8).
+    files:
+      - path: workers/Dockerfile
+        description: 필수 도구 설치와 런타임 설정
+        type: modify
+      - path: workers/extraction/index.ts
+        description: Consumer 부트스트랩 진입점
+        type: create
+      - path: workers/extraction/pipeline.ts
+        description: OCR 파이프라인 스텁
+        type: create
+      - path: workers/render/index.ts
+        description: PDF→이미지 렌더 Consumer 진입점
+        type: create
+    subtasks:
+      - id: task-worker-heartbeat
+        title: 워커 하트비트/헬스로그
+        description: 주기적 큐/도구 버전 로그로 가시성 확보
+        category: deploy
+        implementation_notes:
+          - tesseract --version, pdftoppm -v 확인
+    dependencies:
+      - task-queue-redis-bullmq
+      - task-config-docker
+    completion_criteria:
+      - 컨테이너 빌드/기동 성공
+      - 도구 버전 로그 노출
+      - 큐 구독 시작 로그 확인
+    risks:
+      - risk: Sharp 빌드 실패
+        mitigation: 사전 설치 패키지 확인 및 prebuild 바이너리 사용 설정
+    order: 9
+  - id: task-document-upload-api
+    title: 문서 업로드 API(스트리밍/검증/메타)
+    priority: P0
+    description: PDF/JPG/PNG/TIFF 업로드를 서버에서 스트리밍 수신, MIME/시그니처 검사와 20MB 제한 적용, Storage 업로드 후 documents 레코드 생성. PDF면 render 큐 작업 등록.
+    files:
+      - path: app/api/documents/upload/route.ts
+        description: 업로드 수신 핸들러
+        type: create
+      - path: lib/storage/upload.ts
+        description: 스트리밍 업로드/서명 URL 유틸
+        type: create
+    subtasks:
+      - id: task-upload-validate
+        title: 형식/크기/시그니처 검사
+        description: 허용 확장자/PDF 시그니처, 크기 제한, 에러 코드화
+        category: api
+        implementation_notes:
+          - 에러 상세에 해결 가이드 포함
+      - id: task-upload-enqueue-render
+        title: 페이지 렌더 작업 등록
+        description: PDF 업로드 시 render 큐에 documentId 전달
+        category: api
+        implementation_notes:
+          - 중복 등록 방지 장치(idempotency)
+    dependencies:
+      - task-worker-container
+    completion_criteria:
+      - 업로드 성공 시 {ok:true,data:{documentId}} 반환
+      - 부적합 파일 시 {ok:false,error} 반환
+      - PDF 업로드 후 수초 내 document_pages 생성 시작
+    risks:
+      - risk: 대용량 업로드 중 연결 끊김
+        mitigation: 부분 업로드 중단 시 정리 루틴, 재시도 안내
+    order: 10
+  - id: task-render-worker
+    title: PDF → 페이지 이미지 변환 워커
+    priority: P0
+    description: pdftoppm -r 300으로 PNG 생성, Storage 업로드, document_pages 레코드 생성. 페이지당 10초 타임아웃.
+    files:
+      - path: workers/render/pipeline.ts
+        description: pdftoppm 실행/업로드/DB 반영
+        type: create
+    subtasks:
+      - id: task-render-timeouts
+        title: 타임아웃/리트라이
+        description: 페이지별 10초 타임아웃, 작업 당 최대 2회 재시도
+        category: core
+        implementation_notes:
+          - 오류 코드 기록(DOC_PDF_RENDER_TIMEOUT 등)
+    dependencies:
+      - task-document-upload-api
+    completion_criteria:
+      - PDF 업로드 후 모든 페이지 PNG가 pages 버킷에 생성
+      - document_pages 폭/높이/DPI 메타 채워짐
+    risks:
+      - risk: 고페이지수 PDF의 시간초과
+        mitigation: 페이지 배치 분할 처리 및 동시성 제한
+    order: 11
+  - id: task-templates-api
+    title: 템플릿/버전/필드 API
+    priority: P0
+    description: 템플릿 메타 생성, 기준 파일 업로드, 버전 생성/조회/수정, 유효성 검사 라우트 구현. 좌표 정규화/중복 영역/필수 필드 검사.
+    files:
+      - path: app/api/templates/route.ts
+        description: 템플릿 목록/생성
+        type: create
+      - path: app/api/templates/[id]/upload/route.ts
+        description: 기준 양식 파일 업로드(서버 프록시)
+        type: create
+      - path: app/api/templates/[id]/versions/route.ts
+        description: 버전 생성
+        type: create
+      - path: app/api/template-versions/[versionId]/route.ts
+        description: 버전 수정
+        type: create
+      - path: app/api/template-versions/[versionId]/validate/route.ts
+        description: 유효성 검사 리포트
+        type: create
+      - path: lib/validation/template.ts
+        description: Zod 스키마 및 검증 로직
+        type: create
+    subtasks:
+      - id: task-templates-validate
+        title: 유효성 검사
+        description: 필수/중복 영역/좌표 경계/타입 규칙 검증
+        category: api
+        implementation_notes:
+          - 정규화 좌표 0~1 범위 강제
+    dependencies:
+      - task-storage-buckets
+      - task-supabase-client-rbac
+    completion_criteria:
+      - 버전 생성 시 template_fields가 DB에 저장
+      - 검증 실패 시 저장 차단 및 구체 오류 반환
+    risks:
+      - risk: 잘못된 좌표로 추후 OCR 실패
+        mitigation: 에디터 즉시 검증 버튼과 서버 재검증 이중화
+    order: 12
+  - id: task-template-editor-ui
+    title: 템플릿 에디터 UI(PDF 뷰어/영역 드로잉)
+    priority: P0
+    description: PDF.js 렌더링 기반 100% 스케일 뷰어, react-konva로 드래그 앤 드롭 영역 지정, React Hook Form + Zod로 필드 속성 편집/검증. 좌표 정규화 계산 및 미리보기.
+    files:
+      - path: app/templates/page.tsx
+        description: 템플릿 목록 화면
+        type: create
+      - path: app/templates/[id]/editor/page.tsx
+        description: 에디터 페이지
+        type: create
+      - path: components/template-editor/Canvas.tsx
+        description: react-konva 캔버스/도형 관리
+        type: create
+      - path: components/template-editor/PropertyPanel.tsx
+        description: 필드 속성 편집 패널
+        type: create
+      - path: components/template-editor/ValidationHints.tsx
+        description: 중복/범위 경고 UI
+        type: create
+    subtasks:
+      - id: task-editor-normalization
+        title: 좌표 정규화/역변환
+        description: 뷰어 픽셀 <-> 정규화(0~1) 상호 변환 구현
+        category: ui
+        implementation_notes:
+          - 스크롤/줌 영향 제거, 기준 DPI 기록
+      - id: task-editor-presets
+        title: 필드 프리셋
+        description: 날짜/금액/전화 등 프리셋 제공
+        category: ui
+        implementation_notes:
+          - 검증 스키마 자동 바인딩
+    dependencies:
+      - task-templates-api
+    completion_criteria:
+      - 한 양식당 10개 이상 필드 정의 후 재로드 시 좌표/속성 정확 복원
+      - 검증 버튼으로 오류 즉시 표시
+    risks:
+      - risk: 캔버스 좌표와 PDF 렌더 좌표 불일치
+        mitigation: 렌더링 스케일 고정 및 정규화 기준 일관성 문서화
+    order: 13
+  - id: task-extraction-api
+    title: 추출 API(등록/상태/보정 저장)
+    priority: P0
+    description: POST /api/extractions로 작업 등록, GET 상태/결과 조회, PATCH 필드 보정 저장 및 유효성 검사. 작업 백프레셔 임계치 고려.
+    files:
+      - path: app/api/extractions/route.ts
+        description: POST 등록, GET 목록
+        type: create
+      - path: app/api/extractions/[jobId]/route.ts
+        description: 상태/결과 조회
+        type: create
+      - path: app/api/extractions/[jobId]/fields/[fieldId]/route.ts
+        description: 보정 저장
+        type: create
+      - path: lib/postprocess/index.ts
+        description: 타입별 정규화/검증 로직
+        type: create
+    subtasks:
+      - id: task-extraction-psm-map
+        title: 필드 타입→PSM 매핑
+        description: text/multiline/date/number/currency/phone/id/enum에 대한 PSM/화이트리스트 매핑 테이블 제공
+        category: core
+        implementation_notes:
+          - tesseract 설정 키-값 사전화
+    dependencies:
+      - task-queue-redis-bullmq
+      - task-templates-api
+    completion_criteria:
+      - 작업 등록 시 jobId 반환 및 대기/진행/완료 상태 전이 확인
+      - 보정 저장 시 corrections 이력 생성, 유효성 실패 시 차단 옵션 동작
+    risks:
+      - risk: 큐 과부하로 등록 실패
+        mitigation: 임계치 초과 시 안내 및 재시도 지침 제공
+    order: 14
+  - id: task-ocr-worker-pipeline
+    title: OCR 파이프라인 구현(전처리→정합→크롭→OCR→후처리)
+    priority: P0
+    description: 문서 로딩, 전처리(회전/deskew 옵션/이진화), 좌표 정합(스케일/오프셋), 필드 크롭, Tesseract 실행(kor+eng, 타입별 PSM), 후처리(정규화/검증), 결과
+      저장(extraction_fields, jobs). 단계별 타임아웃/리트라이/오류 코드 기록.
+    files:
+      - path: workers/extraction/pipeline.ts
+        description: 전체 파이프라인 구현(스텝별 함수 호출)
+        type: modify
+      - path: workers/shared/constants.ts
+        description: PSM/타임아웃/경로 규칙 상수
+        type: create
+    subtasks:
+      - id: task-ocr-preprocess
+        title: 전처리
+        description: sharp로 회전/리사이즈/이진화, 간단 deskew 옵션
+        category: 내부구현
+        implementation_notes:
+          - OpenCV는 P2에서 선택 적용
+      - id: task-ocr-align
+        title: 좌표 정합
+        description: base_width/height 대비 페이지 스케일/오프셋 적용
+        category: 내부구현
+        implementation_notes:
+          - 정규화→절대 bbox 변환 정확성 검증
+      - id: task-ocr-exec
+        title: Tesseract 실행
+        description: 필드별 PSM/화이트리스트, 타임아웃 관리, confidence 추출
+        category: 내부구현
+        implementation_notes:
+          - 엔진 버전 기록(engine_version)
+      - id: task-ocr-postprocess
+        title: 후처리/검증
+        description: 날짜/금액 등 정규화, 정규식/길이/범위 검증
+        category: 내부구현
+        implementation_notes:
+          - is_valid/validation_errors_json 채움
+    dependencies:
+      - task-render-worker
+      - task-extraction-api
+    completion_criteria:
+      - 단일 문서 처리 결과 1분 내 조회 가능(SLA)
+      - 각 필드 raw/normalized/confidence/is_valid 저장
+      - 오류 시 오류코드/재시도 기록
+    risks:
+      - risk: 저화질/왜곡으로 인식률 저하
+        mitigation: 필드별 PSM/화이트리스트 조정, 전처리 파라미터 튜닝
+    order: 15
+  - id: task-review-correction-ui
+    title: 검증/보정 UI(하이라이트/인라인 편집/단축키)
+    priority: P0
+    description: 문서 페이지와 필드 하이라이트, 인라인 편집 및 유효성 검사, 단축키(이동/저장), 저장 시 즉시 반영 및 이력 표시. 색각 안전 팔레트/ARIA 라벨 적용.
+    files:
+      - path: app/documents/[id]/page.tsx
+        description: 문서 상세/검증 페이지
+        type: create
+      - path: components/document-viewer/HighlightLayer.tsx
+        description: 필드 영역 하이라이트/줌
+        type: create
+      - path: components/document-viewer/CorrectionPanel.tsx
+        description: 편집/유효성/저장 패널
+        type: create
+    subtasks:
+      - id: task-review-shortcuts
+        title: 단축키/오토세이브
+        description: 방향키/Enter/Esc/Ctrl+S 및 낙관적 잠금
+        category: ui
+        implementation_notes:
+          - updated_at 기반 충돌 방지
+      - id: task-review-accessibility
+        title: 접근성
+        description: 포커스 순서/ARIA 라벨/색상 대비 준수
+        category: ui
+        implementation_notes:
+          - 색각 안전 팔레트 적용
+    dependencies:
+      - task-ocr-worker-pipeline
+    completion_criteria:
+      - 필드 클릭 시 원본 영역 하이라이트/줌 동작
+      - 편집 저장 후 즉시 결과/이력 반영
+      - 타입 불일치 차단/경고 옵션 동작
+    risks:
+      - risk: 실시간 저장 충돌
+        mitigation: Optimistic Lock + 충돌 시 재시도/머지 UX 제공
+    order: 16
+  - id: task-curation-api-ui
+    title: 데이터 큐레이션 API/UI(데이터셋/라운드/태깅)
+    priority: P0
+    description: 검증 완료 문서 선택/추가, 품질 태그 부여, 라운드 생성/상태 변경. 목록/통계 조회.
+    files:
+      - path: app/datasets/page.tsx
+        description: 데이터셋 목록/관리 UI
+        type: create
+      - path: app/api/datasets/route.ts
+        description: 데이터셋 생성/목록
+        type: create
+      - path: app/api/datasets/[id]/add/route.ts
+        description: 문서 추가
+        type: create
+      - path: app/api/rounds/route.ts
+        description: 라운드 목록/생성(필요 시)
+        type: create
+      - path: app/api/documents/[id]/quality-tags/route.ts
+        description: 품질 태그 부여
+        type: create
+    subtasks:
+      - id: task-curation-stats
+        title: 기본 통계
+        description: 문서 수/필드 커버리지/품질 태그 분포 API
+        category: api
+        implementation_notes:
+          - 집계 쿼리 성능 인덱스 활용
+    dependencies:
+      - task-review-correction-ui
+    completion_criteria:
+      - 검증 완료 문서 데이터셋 추가 성공
+      - 라운드 상태 변경 가능, 통계 조회 3초 내 응답
+    risks:
+      - risk: 대량 추가 시 지연
+        mitigation: 배치 처리 및 비동기 집계 캐시
+    order: 17
+  - id: task-audit-logging
+    title: 감사 로깅 모듈/훅
+    priority: P0
+    description: 주요 이벤트 스키마에 따른 audit_logs 적재. 미들웨어/핵심 API에서 공통 훅 사용. PII 최소화/마스킹.
+    files:
+      - path: lib/audit/index.ts
+        description: 감사 로깅 헬퍼(action, target, payload 요약)
+        type: create
+    subtasks:
+      - id: task-audit-events
+        title: 이벤트 맵/표준 필드
+        description: TEMPLATE_*, DOCUMENT_*, EXTRACTION_*, FIELD_CORRECTED, DATASET_*, EXPORT_*, AUTH_* 정의
+        category: core
+        implementation_notes:
+          - IP/사용자/시간 저장, payload diff 요약
+    dependencies:
+      - task-api-scaffold
+    completion_criteria:
+      - 핵심 흐름마다 감사 로그 레코드 생성
+      - 6개월 이상 보존 정책 문서화
+    risks:
+      - risk: 민감정보 로그 유출
+        mitigation: 마스킹 적용 및 필드 화이트리스트 방식
+    order: 18
+  - id: task-health-logging
+    title: 서버 로깅(pino) 및 헬스체크
+    priority: P0
+    description: pino 기반 서버 로깅 초기화, /api/health에서 DB/Redis/Storage 상태 보고, 워커 하트비트 로그 정례화. OpenTelemetry는 선택 적용.
+    files:
+      - path: lib/logging/index.ts
+        description: pino 로거 팩토리
+        type: create
+      - path: app/api/health/route.ts
+        description: 상태 보고 보강
+        type: modify
+    subtasks:
+      - id: task-logging-rotation
+        title: 로그 회전/보존
+        description: 운영 로그 로테이션 정책 문서화
+        category: deploy
+        implementation_notes:
+          - 일별 파일, 크기 제한
+    dependencies:
+      - task-api-scaffold
+    completion_criteria:
+      - 에러/경고/감사 이벤트 로그에 일관된 필드 출력
+      - 헬스 엔드포인트가 각 의존성 상태 세부 보고
+    risks:
+      - risk: 로그 과다로 I/O 병목
+        mitigation: 레벨/샘플링 조정 및 회전 정책
+    order: 19
+  - id: task-rbac-ui
+    title: RBAC UI/메뉴 가드 적용
+    priority: P0
+    description: 역할(analyst/curator/leader/operator)에 따라 메뉴/행동 노출 제어. 서버에서 역할 주입 후 클라이언트 라우팅 가드.
+    files:
+      - path: lib/auth/rbac.ts
+        description: 클라이언트 가드 보조 유틸(역할 플래그 주입)
+        type: modify
+      - path: app/(public)/layout.tsx
+        description: 역할 기반 메뉴 노출 예외 처리
+        type: create
+    subtasks:
+      - id: task-rbac-tests
+        title: RBAC E2E 케이스
+        description: 각 역할별 메뉴/행동 접근 제한 테스트
+        category: test
+        implementation_notes:
+          - Playwright로 가시성/차단 검증
+    dependencies:
+      - task-supabase-client-rbac
+    completion_criteria:
+      - 모든 역할 시나리오에서 메뉴/행동 제한 일치
+      - 무권한 접근 시 UI/서버 모두 차단
+    risks:
+      - risk: 역할 변경 반영 지연
+        mitigation: 세션 리프레시/강제 로그아웃 플로우 제공
+    order: 20
+  - id: task-tests-unit
+    title: 유닛 테스트(검증/좌표/RBAC)
+    priority: P0
+    description: 좌표 변환, 정규화/검증 함수(postprocess), RBAC 가드 유닛 테스트 작성(Vitest/RTL).
+    files:
+      - path: tests/unit/postprocess.test.ts
+        description: 정규화/검증 함수 테스트
+        type: create
+      - path: tests/unit/coords.test.ts
+        description: 정규화↔절대좌표 변환 테스트
+        type: create
+      - path: tests/unit/rbac.test.ts
+        description: RBAC 가드 테스트
+        type: create
+    subtasks:
+      - id: task-tests-coverage
+        title: 커버리지 목표 설정
+        description: 핵심 유틸 80%+ 라인 커버리지
+        category: test
+        implementation_notes:
+          - CI 보고서 생성
+    dependencies:
+      - task-extraction-api
+      - task-template-editor-ui
+    completion_criteria:
+      - 유닛 테스트 모두 green, 커버리지 목표 달성
+    risks:
+      - risk: 이미지·OCR 의존 함수의 테스트 어려움
+        mitigation: IO 바깥 순수 함수로 분리, 의존성 주입으로 모킹
+    order: 21
+  - id: task-tests-e2e
+    title: E2E 테스트(핵심 P0 플로우)
+    priority: P0
+    description: Playwright로 템플릿 생성/저장/재로드, 문서 업로드→1분 내 결과 표시, 인라인 보정/이력 반영, RBAC 제한, 내보내기 기본 확인.
+    files:
+      - path: tests/e2e/template-editor.spec.ts
+        description: 템플릿 플로우
+        type: create
+      - path: tests/e2e/extraction.spec.ts
+        description: 업로드→추출→검증 플로우
+        type: create
+      - path: tests/e2e/rbac.spec.ts
+        description: 역할 접근 제한
+        type: create
+    subtasks:
+      - id: task-e2e-fixtures
+        title: 모의 파일/데이터 픽스처
+        description: 표준 해상도 샘플/템플릿/필드 정의 세트
+        category: test
+        implementation_notes:
+          - 테스트 전용 버킷 경로 사용
+    dependencies:
+      - task-review-correction-ui
+      - task-curation-api-ui
+    completion_criteria:
+      - 모든 E2E 케이스 green
+      - 문서 처리 SLA(1분 내) 검증 케이스 통과
+    risks:
+      - risk: 비결정적 OCR로 테스트 불안정
+        mitigation: 테스트용 고품질 샘플과 OCR 결과 스냅샷 임계값 사용
+    order: 22
+  - id: task-metrics-dashboard
+    title: 대시보드/지표 API 및 UI
+    priority: P1
+    description: 정확도/보정률/처리시간 지표 API 및 react-chartjs-2 기반 대시보드 UI. 기간/템플릿/필드/태그 필터, 라운드 전후 비교 토글.
+    files:
+      - path: app/dashboard/page.tsx
+        description: KPI 카드/차트
+        type: create
+      - path: app/api/metrics/accuracy/route.ts
+        description: 정확도 API
+        type: create
+      - path: app/api/metrics/processing-time/route.ts
+        description: 처리시간 API
+        type: create
+    subtasks:
+      - id: task-metrics-queries
+        title: 집계 쿼리 최적화
+        description: 지표용 SQL 작성 및 인덱스 검증
+        category: data
+        implementation_notes:
+          - 3초 내 응답 목표
+    dependencies:
+      - task-curation-api-ui
+    completion_criteria:
+      - 대시보드 로드 3초 이내
+      - 필터/비교 토글 정상 동작
+    risks:
+      - risk: 대량 데이터 집계 지연
+        mitigation: 물질화 뷰/캐싱 도입 고려
+    order: 23
+  - id: task-exports
+    title: 내보내기 API/UI(CSV/JSON)
+    priority: P1
+    description: 필터 조건을 받아 CSV/JSON 파일 생성, Storage 저장, 다운로드 링크 제공. 메타 포함.
+    files:
+      - path: app/exports/page.tsx
+        description: 내보내기 목록/상태 UI
+        type: create
+      - path: app/api/exports/route.ts
+        description: 내보내기 요청 생성
+        type: create
+      - path: app/api/exports/[exportId]/download/route.ts
+        description: 다운로드
+        type: create
+    subtasks:
+      - id: task-exports-batch
+        title: 배치 생성/상태
+        description: 배치 진행 상태/실패 사유 제공
+        category: api
+        implementation_notes:
+          - 큰 결과는 비동기 처리
+    dependencies:
+      - task-metrics-dashboard
+    completion_criteria:
+      - CSV/JSON 생성 및 다운로드 성공
+      - 필터 메타 포함 확인
+    risks:
+      - risk: 대용량 결과 파일 생성 지연
+        mitigation: 워커로 분리/스트리밍 작성/압축 옵션 제공
+    order: 24
+  - id: task-multiformat
+    title: 멀티포맷 처리 보강(TIFF 등)
+    priority: P1
+    description: 업로드/변환 경로에 TIFF 등 추가 포맷 처리. ImageMagick 또는 Sharp로 호환 처리.
+    files:
+      - path: lib/storage/upload.ts
+        description: 허용 MIME/시그니처 확장
+        type: modify
+      - path: workers/render/pipeline.ts
+        description: 이미지 포맷 브랜치 처리
+        type: modify
+    subtasks:
+      - id: task-multiformat-validate
+        title: 형식 검증 추가
+        description: 새 포맷별 시그니처/메타 처리
+        category: api
+        implementation_notes:
+          - 성능 영향 측정
+    dependencies:
+      - task-render-worker
+    completion_criteria:
+      - TIFF 업로드/변환 성공
+      - 기존 포맷 회귀 없음
+    risks:
+      - risk: ImageMagick 보안 이슈
+        mitigation: 정책 파일 제한/업데이트 주기 준수
+    order: 25
+  - id: task-p2-alignment-ui
+    title: 템플릿 적용 보조 UI(회전/오프셋/스케일)
+    priority: P2
+    description: 검증 화면에서 간단 회전/오프셋/스케일 조정 UI 제공, 재추출 트리거. 사용자 지정 파라미터 저장.
+    files:
+      - path: components/document-viewer/AlignmentControls.tsx
+        description: 회전/오프셋/스케일 컨트롤
+        type: create
+      - path: app/api/extractions/[jobId]/reprocess/route.ts
+        description: 재추출 트리거(파라미터 포함)
+        type: create
+    subtasks:
+      - id: task-p2-params
+        title: 파라미터 저장/복원
+        description: 문서별 적용값 저장/이력
+        category: ui
+        implementation_notes:
+          - 템플릿/문서 컨텍스트에 매핑
+    dependencies:
+      - task-review-correction-ui
+      - task-ocr-worker-pipeline
+    completion_criteria:
+      - 사용자 보정값 적용 후 결과 개선 확인
+      - 파라미터 저장/재적용 동작
+    risks:
+      - risk: 잘못된 보정으로 악화
+        mitigation: 원복/비교 미리보기 제공
+    order: 26
+  - id: task-opencv-advanced
+    title: 고급 정합(OpenCV 특징 매칭)
+    priority: P2
+    description: ORB 특징 매칭/호모그래피 기반 정합 옵션 추가, 기본은 비활성. 설정으로 enable 시 적용.
+    files:
+      - path: workers/extraction/alignments/opencv.ts
+        description: 고급 정합 모듈(옵션)
+        type: create
+      - path: workers/shared/constants.ts
+        description: 정합 전략 설정 플래그 추가
+        type: modify
+    subtasks:
+      - id: task-opencv-benchmark
+        title: 정합 성능/정확도 벤치마크
+        description: 샘플 세트로 before/after 비교
+        category: 성능
+        implementation_notes:
+          - 시간/정확도 트레이드오프 문서화
+    dependencies:
+      - task-ocr-worker-pipeline
+    completion_criteria:
+      - 옵션 활성 시 정합 적용/비활성 시 기본 스케일 방식
+      - 성능/정확도 리포트 제공
+    risks:
+      - risk: 의존성 설치 복잡도 증가
+        mitigation: 선택 설치, 컨테이너 이미지 분리
+    order: 27
+  - id: task-perf-tuning
+    title: 성능/동시성/백프레셔 튜닝
+    priority: P0
+    description: 워커 동시성(N-1), 페이지 병렬 OCR 제한, 큐 길이 임계치 환경변수화, SLA 수립 테스트. 썸네일/미리보기 캐시 전략.
+    files:
+      - path: workers/shared/constants.ts
+        description: 동시성/임계치/타임아웃 환경 변수 반영
+        type: modify
+      - path: lib/metrics/perf.md
+        description: SLA 및 튜닝 가이드 문서
+        type: create
+    subtasks:
+      - id: task-perf-loadtest
+        title: 부하/성능 테스트
+        description: 표준 해상도 샘플 10건 배치 처리 SLA 검증
+        category: test
+        implementation_notes:
+          - 큐/워커 스케일 지침 산출
+    dependencies:
+      - task-ocr-worker-pipeline
+      - task-tests-e2e
+    completion_criteria:
+      - 1문서/1분, 대시보드 3초, UI 200ms 목표 충족
+      - 백프레셔 임계치 초과 시 제출 제한 동작
+    risks:
+      - risk: 리소스 병목으로 SLA 미달
+        mitigation: 워커 수 확장/동시성 조정, 이미지 단계 캐시
+    order: 28
+  - id: task-deploy-compose
+    title: 배포 문서화 및 Compose 운영 가이드
+    priority: P0
+    description: 온프레 배포 절차/체크리스트, 환경변수/비밀관리, 로그/보존, 헬스체크/모니터링 정리.
+    files:
+      - path: docs/deploy/README.md
+        description: 배포 절차 및 운영 체크리스트
+        type: create
+      - path: docs/deploy/health.md
+        description: 헬스체크/알림 구성 가이드
+        type: create
+    subtasks:
+      - id: task-deploy-checklist
+        title: 설치/운영 체크리스트
+        description: Tesseract/Poppler 버전 고정, Redis 가용성, Storage 정책, 로케일/폰트
+        category: deploy
+        implementation_notes:
+          - TRD 21항 반영
+    dependencies:
+      - task-config-docker
+      - task-health-logging
+    completion_criteria:
+      - 체크리스트 기반 배포 리허설 통과
+      - 롤백 절차 문서 완료
+    risks:
+      - risk: 환경 차이로 재현 불가 이슈
+        mitigation: 버전 고정/핀닝 및 진단 절차 포함
+    order: 29
+implementation_guides:
+  - id: guide-response-envelope
+    title: API 응답 규격 통일
+    category: 아키텍처
+    content: 모든 Route Handler는 {ok:boolean, data?:any, error?:{code:string, message:string, details?:any}}를 반환한다. 페이지네이션은
+      {data, page, pageSize, total}을 data에 포함한다. 에러 코드는 단일 맵에서 관리하여 일관성을 유지한다.
+    related_tasks:
+      - task-api-scaffold
+      - task-templates-api
+      - task-extraction-api
+  - id: guide-server-only-supabase
+    title: 서버 전용 Supabase 사용 원칙
+    category: 보안
+    content: Supabase와의 통신은 서버에서만 수행한다. 브라우저 번들에 supabase-js가 포함되지 않도록 빌드 검사한다. Service Role Key는 서버 환경변수에서만 접근하며 로그에 출력하지 않는다.
+    related_tasks:
+      - task-supabase-client-rbac
+      - task-rls-policies
+      - task-storage-buckets
+  - id: guide-storage-streaming
+    title: 스토리지 스트리밍 업로드
+    category: 데이터처리
+    content: 업로드는 스트리밍으로 처리하여 메모리 사용을 제한한다. MIME/시그니처 검사를 업스트림에서 수행하고, 업로드 성공 시점까지 메타 생성과 정합성을 보장한다. 서명 URL은 짧은 만료를 사용한다.
+    related_tasks:
+      - task-document-upload-api
+      - task-storage-buckets
+  - id: guide-bbox-normalization
+    title: 정규화 좌표 시스템
+    category: 아키텍처
+    content: 템플릿 필드는 0~1 정규화 좌표(bbox_norm_x/y/w/h, page_index)로 저장한다. 적용 시 페이지 픽셀 크기 × 정규화 좌표로 절대 bbox를 계산한다. 렌더링 스케일과 무관하도록
+      기준 DPI와 base_width/height를 함께 기록한다.
+    related_tasks:
+      - task-template-editor-ui
+      - task-ocr-worker-pipeline
+  - id: guide-ocr-psm
+    title: 필드 타입별 OCR 설정
+    category: 데이터처리
+    content: Tesseract 언어 kor+eng. 단일 라인(전화/금액/ID)은 psm 7, 블록 텍스트는 psm 6, 날짜/숫자 위주는 화이트리스트/패턴 적용. 필드 타입→PSM 매핑을 상수화하여
+      파이프라인에서 참조한다.
+    related_tasks:
+      - task-extraction-api
+      - task-ocr-worker-pipeline
+  - id: guide-retry-backoff
+    title: Retry/Backoff/타임아웃 정책
+    category: 신뢰성
+    content: "단계별 타임아웃(예: PDF 페이지 10초, OCR 필드별 제한), 작업 단위 최대 2회 재시도, 지수 백오프. 오류 코드를 표준화하고 사용자 가이드 메시지를 포함한다."
+    related_tasks:
+      - task-queue-redis-bullmq
+      - task-render-worker
+      - task-ocr-worker-pipeline
+  - id: guide-security-privacy
+    title: 보안/프라이버시 수칙
+    category: 보안
+    content: 세션 타임아웃, 주민번호 등 민감 정보 마스킹 옵션, Storage 접근은 서명 URL로만 허용. 감사 로그에는 최소한의 정보만 저장하고 PII는 마스킹한다.
+    related_tasks:
+      - task-supabase-client-rbac
+      - task-audit-logging
+      - task-storage-buckets
+  - id: guide-validation-zod
+    title: Zod 기반 입력 검증
+    category: 아키텍처
+    content: 폼과 API 모두 Zod 스키마를 단일 소스로 정의/공유한다. 템플릿 필드/보정 값/필터 파라미터에 대해 유효성 검증을 실행하고, 실패 시 저장 차단 또는 경고 옵션을 제공한다.
+    related_tasks:
+      - task-templates-api
+      - task-extraction-api
+      - task-review-correction-ui
+  - id: guide-worker-concurrency
+    title: 워커 동시성/리소스 관리
+    category: 성능
+    content: 워커 동시성은 코어 수 N-1로 설정하고, 페이지 병렬 OCR을 제한하여 메모리/CPU를 보호한다. 큐 길이 임계치를 넘어가면 제출 제한 또는 지연을 응답한다.
+    related_tasks:
+      - task-perf-tuning
+      - task-queue-redis-bullmq
+  - id: guide-health-monitoring
+    title: 헬스체크/모니터링
+    category: 운영
+    content: GET /api/health에서 DB/Redis/Storage 연결 상태와 지연을 보고한다. 워커는 주기적으로 하트비트를 남긴다. 경고 임계치 초과 시 운영 알림을 발생한다.
+    related_tasks:
+      - task-health-logging
+      - task-deploy-compose
+execution_order:
+  summary: 단계별로 기반 설정 → P0 핵심 기능(MVP) → P1 지표/내보내기/포맷 확장 → P2 적용 보조/고급 정합 → 성능 튜닝/배포 하드닝 순서로 진행한다. 모든 단계는 RBAC/감사/헬스에 통합된다.
+  phases:
+    - phase_name: 기반 설정
+      task_ids:
+        - task-setup-project
+        - task-config-docker
+        - task-db-migrations
+        - task-supabase-client-rbac
+        - task-rls-policies
+        - task-storage-buckets
+        - task-api-scaffold
+        - task-queue-redis-bullmq
+        - task-worker-container
+        - task-audit-logging
+        - task-health-logging
+        - task-deploy-compose
+      description: 개발/운영 기반과 데이터 스키마, 보안 정책, 큐/워커 인프라를 준비한다.
+    - phase_name: P0 핵심 기능(MVP)
+      task_ids:
+        - task-document-upload-api
+        - task-render-worker
+        - task-templates-api
+        - task-template-editor-ui
+        - task-extraction-api
+        - task-ocr-worker-pipeline
+        - task-review-correction-ui
+        - task-curation-api-ui
+        - task-rbac-ui
+        - task-tests-unit
+        - task-tests-e2e
+        - task-perf-tuning
+      description: 템플릿 정의/저장, 문서 업로드→변환, OCR 추출, 검증/보정, 큐레이션까지의 E2E를 완성하고 SLA/E2E 그린을 달성한다.
+    - phase_name: P1 기능(대시보드/내보내기/포맷)
+      task_ids:
+        - task-metrics-dashboard
+        - task-exports
+        - task-multiformat
+      description: 운영 대시보드/리포트, 내보내기 옵션, 멀티포맷 처리를 추가한다.
+    - phase_name: P2 향상(적용 보조/고급 정합)
+      task_ids:
+        - task-p2-alignment-ui
+        - task-opencv-advanced
+      description: 적용 보조 UI와 고급 정합을 선택적으로 도입하여 인식률을 개선한다.
